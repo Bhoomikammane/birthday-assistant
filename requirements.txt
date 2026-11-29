@@ -1,5 +1,6 @@
 Flask
 pandas
 openpyxl
-openai
 python-dotenv
+google-genai
+pydantic

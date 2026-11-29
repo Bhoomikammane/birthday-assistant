@@ -1,294 +1,457 @@
 import os
 import json
 import calendar
+import time
 import re
+import pandas as pd
 
-from openai import OpenAI
 from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+from pydantic import BaseModel
+from typing import Literal
 
-# Load API key from .env
+
 load_dotenv()
 
-api_key = os.getenv("OPENAI_API_KEY")
-model_name = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
-client = OpenAI(api_key=api_key) if api_key else None
+MODEL = os.getenv(
+    "GEMINI_MODEL",
+    "gemini-3.1-flash-lite"
+)
 
-
-# Allowed intents
-ALLOWED_INTENTS = {
-    "birthday_search",
-    "count_birthdays",
-    "upcoming_birthdays",
-    "person_place",
-    "unknown"
-}
-
-
-# System instructions for AI
-SYSTEM_PROMPT = """
-You are an NLU parser for a Birthday Assistant.
-
-Your job is ONLY to understand the user's question.
-Do not answer the question.
-Do not invent birthdays, names, dates or places.
-
-Return valid JSON with exactly these keys:
-
-{
-    "intent": "birthday_search",
-    "entities": {
-        "person_name": null,
-        "relationship": null,
-        "month": null,
-        "relative_date": null,
-        "relative_month": null,
-        "place": null
-    }
-}
-
-Allowed intents:
-- birthday_search
-- count_birthdays
-- upcoming_birthdays
-- person_place
-- unknown
-
-Entity meanings:
-- person_name: Name or nickname of a person.
-- relationship: Relationship such as Nephew, Niece, Wife, Brother.
-- month: Month name such as September or October.
-- relative_date: Use "tomorrow" when the user asks about tomorrow.
-- relative_month: Use "next" when the user asks about next month.
-- place: A location mentioned in the question.
-
-Important rules:
-1. Always carefully check whether the user mentions a person's name.
-2. If a person's name is mentioned, extract the complete name.
-3. Do not ignore a person's name just because a relationship was mentioned earlier.
-4. If the user asks for one person's birthday, use birthday_search.
-5. If the user asks how many birthdays, use count_birthdays.
-6. If the user asks about upcoming birthdays, use upcoming_birthdays.
-7. If the user asks where someone lives, use person_place.
-8. For birthday-related questions, use birthday_search.
-9. Do not create names or relationships.
-10. Return JSON only. Do not include explanations or markdown.
-"""
+FALLBACK_MODELS = [
+    model.strip()
+    for model in os.getenv(
+        "GEMINI_FALLBACK_MODELS",
+        "gemini-2.5-flash-lite,gemini-3.5-flash-lite"
+    ).split(",")
+    if model.strip()
+]
 
 
-# Normalize names and messages
-def normalize_text(text):
-    text = str(text).lower().strip()
+# ==========================================
+# STRUCTURED OUTPUT
+# ==========================================
 
-    # Remove possessive apostrophes
-    text = re.sub(r"['’]s\b", "", text)
+class BirthdayQuery(BaseModel):
 
-    # Replace punctuation with spaces
-    text = re.sub(r"[^a-z0-9\s]", " ", text)
+    intent: Literal[
+        "greeting",
+        "small_talk",
+        "help",
+        "birthday_search",
+        "count_birthdays",
+        "upcoming_birthdays",
+        "person_place",
+        "list_people",
+        "unknown"
+    ]
 
-    # Remove extra spaces
-    text = " ".join(text.split())
+    person_name: str = ""
+    relationship: str = ""
+    month: str = ""
+    relative_date: str = ""
+    relative_month: str = ""
 
-    return text
+
+# ==========================================
+# GEMINI CLIENT
+# ==========================================
+
+def get_client():
+
+    if not GEMINI_API_KEY:
+        raise ValueError(
+            "GEMINI_API_KEY is missing from .env"
+        )
+
+    return genai.Client(api_key=GEMINI_API_KEY)
 
 
-# Find a person's name directly in the user's message
-def find_person_in_message(message, people):
+# ==========================================
+# ERROR HANDLING
+# ==========================================
 
-    normalized_message = normalize_text(message)
+def get_error_code(error):
+
+    code = getattr(error, "code", None)
+
+    if code is None:
+        code = getattr(error, "status_code", None)
+
+    if code is not None:
+        try:
+            return int(code)
+        except (ValueError, TypeError):
+            pass
+
+    match = re.search(
+        r"\b(400|401|403|404|429|500|502|503|504)\b",
+        str(error)
+    )
+
+    return int(match.group(1)) if match else None
+
+
+def generate_with_fallback(client, prompt, config):
+
+    models = list(dict.fromkeys(
+        [MODEL] + FALLBACK_MODELS
+    ))
+
+    last_error = None
+
+    for model in models:
+
+        print(f"Trying Gemini model: {model}")
+
+        for attempt in range(3):
+
+            try:
+
+                response = client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config=config
+                )
+
+                if not response.text:
+                    raise ValueError(
+                        "Gemini returned an empty response."
+                    )
+
+                print(f"Successful model: {model}")
+
+                return response
+
+            except Exception as error:
+
+                last_error = error
+                code = get_error_code(error)
+                error_text = str(error).lower()
+
+                print(
+                    f"Gemini error on {model}: {error}"
+                )
+
+                # Do not retry an invalid API key.
+                if code in [400, 401, 403]:
+                    raise
+
+                # A daily quota limit cannot be fixed by waiting.
+                if code == 429 and any(
+                    word in error_text
+                    for word in [
+                        "per day",
+                        "perday",
+                        "daily",
+                        "quota exceeded"
+                    ]
+                ):
+
+                    raise RuntimeError(
+                        "Gemini daily quota exhausted. "
+                        "Please try again after your quota resets."
+                    ) from error
+
+                # Retry temporary errors.
+                if code in [429, 500, 502, 503, 504] or code is None:
+
+                    if attempt < 2:
+
+                        wait_time = 2 ** attempt
+
+                        print(
+                            f"Retrying in {wait_time} seconds..."
+                        )
+
+                        time.sleep(wait_time)
+
+                        continue
+
+                # Try the next available model.
+                break
+
+    raise RuntimeError(
+        "All configured Gemini models failed. "
+        f"Last error: {last_error}"
+    )
+
+
+# ==========================================
+# NORMALIZE PERSON NAME
+# ==========================================
+
+def normalize_text(value):
+
+    return " ".join(
+        str(value).strip().casefold().split()
+    )
+
+
+def resolve_person(person_name, people):
+
+    if not person_name:
+        return []
+
+    search_name = normalize_text(person_name)
 
     matches = []
 
     for _, row in people.iterrows():
 
-        name = str(row["Name"]).strip()
+        actual_name = normalize_text(
+            row.get("Name", "")
+        )
 
-        if not name or name.lower() == "nan":
-            continue
+        nickname = normalize_text(
+            row.get("Nickname", "")
+        )
 
-        aliases = [name]
-
-        nickname = row.get("Nickname")
-
-        if nickname is not None and str(nickname).lower() != "nan":
-            aliases.append(str(nickname).strip())
-
-        for alias in aliases:
-
-            normalized_alias = normalize_text(alias)
-
-            if not normalized_alias:
-                continue
-
-            # Match complete name or nickname.
-            # Also supports possessive wording such as "Varun Kumar's".
-            pattern = (
-                r"(?<!\w)"
-                + re.escape(normalized_alias).replace(r"\ ", r"\s+")
-                + r"(?:s)?"
-                + r"(?!\w)"
+        if (
+            search_name == actual_name
+            or (
+                nickname
+                and nickname != "nan"
+                and search_name == nickname
             )
+        ):
 
-            if re.search(pattern, normalized_message):
-                matches.append(row)
-                break
+            matches.append(row["Person_ID"])
 
-    # Remove duplicate Person_ID matches
-    unique_matches = {}
+    return matches
 
-    for row in matches:
-        unique_matches[row["Person_ID"]] = row
 
-    return list(unique_matches.values())
-
+# ==========================================
+# GEMINI NLU
+# ==========================================
 
 def parse_with_llm(message, people):
 
-    if client is None:
-        raise ValueError("OpenAI API key is missing.")
+    client = get_client()
 
-    # First check Excel for an explicitly mentioned person.
-    # This prevents the previous relationship context from
-    # overriding a clearly mentioned person's name.
-    direct_person_matches = find_person_in_message(message, people)
-
-    # Send question to the LLM
-    response = client.responses.create(
-        model=model_name,
-        input=[
-            {
-                "role": "system",
-                "content": SYSTEM_PROMPT
-            },
-            {
-                "role": "user",
-                "content": message
-            }
-        ],
-        text={
-            "format": {
-                "type": "json_object"
-            }
-        }
+    names = (
+        people["Name"]
+        .dropna()
+        .astype(str)
+        .unique()
+        .tolist()
     )
 
-    # Extract JSON response
-    result = json.loads(response.output_text)
+    nicknames = []
 
-    intent = result.get("intent", "unknown")
-    entities = result.get("entities", {})
+    if "Nickname" in people.columns:
 
-    if intent not in ALLOWED_INTENTS:
-        raise ValueError("Invalid intent returned by LLM.")
+        nicknames = (
+            people["Nickname"]
+            .dropna()
+            .astype(str)
+            .unique()
+            .tolist()
+        )
 
-    if not isinstance(entities, dict):
-        raise ValueError("Invalid entities returned by LLM.")
+    relationships = []
 
-    # Normalize entities
-    entities = {
-        "person_name": entities.get("person_name"),
-        "relationship": entities.get("relationship"),
-        "month": entities.get("month"),
-        "relative_date": entities.get("relative_date"),
-        "relative_month": entities.get("relative_month"),
-        "place": entities.get("place")
-    }
-
-    # Convert month name into month number
-    month = entities.get("month")
-
-    if month:
-        month = str(month).strip().capitalize()
-
-        if month not in calendar.month_name:
-            raise ValueError("Invalid month returned by LLM.")
-
-        entities["month"] = list(calendar.month_name).index(month)
-
-    # Validate relationship against Excel data
-    relationship = entities.get("relationship")
-
-    if relationship:
+    if "Relationship" in people.columns:
 
         relationships = (
             people["Relationship"]
             .dropna()
             .astype(str)
-            .str.strip()
+            .unique()
             .tolist()
         )
 
-        matching_relationship = next(
-            (
-                r for r in relationships
-                if r.lower() == str(relationship).strip().lower()
-            ),
-            None
+    prompt = f"""
+You are the intelligent conversation understanding engine
+for a Birthday Assistant.
+
+Understand the user's message and return structured JSON.
+
+AVAILABLE PEOPLE:
+{json.dumps(names, ensure_ascii=False)}
+
+AVAILABLE NICKNAMES:
+{json.dumps(nicknames, ensure_ascii=False)}
+
+AVAILABLE RELATIONSHIPS:
+{json.dumps(relationships, ensure_ascii=False)}
+
+ALLOWED INTENTS:
+
+greeting:
+User says hi, hello, good morning, etc.
+
+small_talk:
+User asks how are you, says thanks, goodbye,
+or makes casual conversation.
+
+help:
+User asks what you can do or how to use the assistant.
+
+birthday_search:
+User asks about a person's birthday or birthdays
+matching a relationship, date or month.
+
+count_birthdays:
+User asks how many birthdays exist.
+
+upcoming_birthdays:
+User asks about upcoming birthdays.
+
+person_place:
+User asks where a person lives or stays.
+
+list_people:
+User asks to list people belonging to a relationship.
+
+unknown:
+Question is unrelated or cannot be understood.
+
+EXTRACTION RULES:
+
+1. Identify names only from available people or nicknames.
+2. Use exact full names from the available people.
+3. Identify relationships from available relationships.
+4. Identify the month if mentioned.
+5. Identify relative dates such as today or tomorrow.
+6. Identify relative month expressions such as next month.
+7. Never invent names, dates, birthdays or places.
+8. Never answer factual birthday questions.
+9. Only understand intent and extract entities.
+10. For greetings and small talk, do not invent entities.
+11. If an entity is missing, return an empty string.
+
+EXAMPLES:
+
+User: Hi
+Intent: greeting
+
+User: How are you?
+Intent: small_talk
+
+User: What can you do?
+Intent: help
+
+User: When is Rahul Patil's birthday?
+Intent: birthday_search
+Person name: Rahul Patil
+
+User: How many birthdays are in October?
+Intent: count_birthdays
+Month: October
+
+User: Any birthdays tomorrow?
+Intent: birthday_search
+Relative date: tomorrow
+
+User: What are the upcoming birthdays?
+Intent: upcoming_birthdays
+
+User: Where does Rahul stay?
+Intent: person_place
+Person name: Rahul Patil
+
+USER MESSAGE:
+{message}
+"""
+
+    config = types.GenerateContentConfig(
+
+        temperature=0.1,
+
+        response_mime_type="application/json",
+
+        response_schema=BirthdayQuery,
+
+        max_output_tokens=500
+
+    )
+
+    response = generate_with_fallback(
+        client,
+        prompt,
+        config
+    )
+
+    result = json.loads(response.text)
+
+    intent = result["intent"]
+
+    person_name = result.get(
+        "person_name", ""
+    ).strip()
+
+    relationship = result.get(
+        "relationship", ""
+    ).strip()
+
+    month_name = result.get(
+        "month", ""
+    ).strip()
+
+    relative_date = result.get(
+        "relative_date", ""
+    ).strip().lower()
+
+    relative_month = result.get(
+        "relative_month", ""
+    ).strip().lower()
+
+    entities = {}
+
+    if person_name:
+
+        matching_ids = resolve_person(
+            person_name,
+            people
         )
 
-        if matching_relationship is None:
-            raise ValueError("Unknown relationship returned by LLM.")
+        entities["person_name"] = person_name
 
-        entities["relationship"] = matching_relationship
+        if len(matching_ids) == 1:
 
-    # PRIORITY 1: Use a person explicitly found in the message
-    if len(direct_person_matches) == 1:
+            entities["person_id"] = matching_ids[0]
 
-        person = direct_person_matches[0]
+        elif len(matching_ids) > 1:
 
-        entities["person_id"] = person["Person_ID"]
-        entities["person_name"] = person["Name"]
+            entities["matching_person_ids"] = matching_ids
 
-        # A specific person's name takes priority over an old
-        # relationship context in the conversation.
+    if relationship:
 
-    elif len(direct_person_matches) > 1:
+        entities["relationship"] = relationship
 
-        raise ValueError("Multiple matching people found. Clarification required.")
+    if month_name:
 
-    else:
+        month_lookup = {
+            name.casefold(): number
+            for number, name in enumerate(calendar.month_name)
+            if name
+        }
 
-        # PRIORITY 2: Validate the name extracted by the LLM
-        person_name = entities.get("person_name")
+        month_number = month_lookup.get(
+            month_name.casefold()
+        )
 
-        if person_name:
+        if month_number:
+            entities["month"] = month_number
 
-            search_name = normalize_text(person_name)
+    if relative_date:
+        entities["relative_date"] = relative_date
 
-            matched_person = people[
-                (
-                    people["Name"]
-                    .fillna("")
-                    .astype(str)
-                    .apply(normalize_text)
-                    == search_name
-                )
-                |
-                (
-                    people["Nickname"]
-                    .fillna("")
-                    .astype(str)
-                    .apply(normalize_text)
-                    == search_name
-                )
-            ]
+    if relative_month:
+        entities["relative_month"] = relative_month
 
-            if len(matched_person) == 1:
-
-                person = matched_person.iloc[0]
-
-                entities["person_id"] = person["Person_ID"]
-                entities["person_name"] = person["Name"]
-
-            elif matched_person.empty:
-
-                raise ValueError("Person not found in Excel dataset.")
-
-            else:
-
-                raise ValueError("Ambiguous person name.")
-
-    return {
+    parsed = {
         "intent": intent,
         "entities": entities
     }
+
+    print("\n========== GEMINI NLU ==========")
+    print("User message:", message)
+    print("Parsed result:", parsed)
+    print("================================\n")
+
+    return parsed

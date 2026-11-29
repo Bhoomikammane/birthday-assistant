@@ -41,7 +41,7 @@ def parse(message, people):
     # -------------------------
 
     if "tomorrow" in text:
-        result["entities"]["relative_date"] = "tomorrow"
+        result["entities"]["date"] = "tomorrow"
 
     # -------------------------
     # 3. RELATIVE MONTH
@@ -57,8 +57,7 @@ def parse(message, people):
     for name, number in MONTHS.items():
 
         if re.search(r"\b" + name + r"\b", text):
-
-            result["entities"]["month"] = number
+            result["entities"]["month"] = name.title()
             break
 
     # -------------------------
@@ -90,7 +89,30 @@ def parse(message, people):
                 break
 
     # -------------------------
-    # 6. PERSON NAME EXTRACTION
+    # 7. PLACE EXTRACTION
+    # -------------------------
+
+    if "Place_of_Stay" in people.columns:
+
+        places = (
+            people["Place_of_Stay"]
+            .dropna()
+            .astype(str)
+            .unique()
+        )
+
+        for place in sorted(places, key=len, reverse=True):
+
+            if re.search(
+                r"\b" + re.escape(place.casefold()) + r"\b",
+                text
+            ):
+
+                result["entities"]["place"] = place
+                break
+
+    # -------------------------
+    # 8. PERSON NAME EXTRACTION
     # -------------------------
 
     for _, row in people.iterrows():

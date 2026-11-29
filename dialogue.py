@@ -1,42 +1,37 @@
 def enrich_with_context(parsed, state):
-    """
-    Add previous conversation context
-    when the current question does not contain it.
-    """
 
-    entities = parsed["entities"]
+    entities = parsed.setdefault("entities", {})
 
-    # Carry forward month and relationship
-    for key in ("month", "relationship"):
+    if parsed["intent"] in [
+        "birthday_search",
+        "count_birthdays",
+        "upcoming_birthdays"
+    ]:
 
-        if key not in entities and state.get(key) is not None:
+        for key in ["month", "relationship"]:
 
-            entities[key] = state[key]
+            if key not in entities and key in state:
+
+                entities[key] = state[key]
 
     return parsed
 
 
-def update_state(parsed, state, last_result_ids=None):
-    """
-    Save useful information from the current conversation.
-    """
+def update_state(parsed, state):
 
-    entities = parsed["entities"]
+    entities = parsed.get("entities", {})
 
-    # Save useful entities
-    for key in (
-        "month",
-        "relationship",
-        "person_id",
-        "person_name"
-    ):
+    if parsed["intent"] != "unknown":
 
-        if key in entities:
-            state[key] = entities[key]
+        for key in [
+            "month",
+            "relationship",
+            "person_name",
+            "person_id"
+        ]:
 
-    # Save matching person IDs when needed
-    if last_result_ids is not None:
+            if key in entities:
 
-        state["last_result_ids"] = last_result_ids
+                state[key] = entities[key]
 
     return state

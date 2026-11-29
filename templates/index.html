@@ -2,65 +2,64 @@
 <html lang="en">
 
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>Birthday Buddy 🎂</title>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>Birthday Assistant V5</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap"
+          rel="stylesheet">
 
     <link rel="stylesheet"
           href="{{ url_for('static', filename='style.css') }}">
+
 </head>
 
 <body>
 
-    <!-- Floating Birthday Emojis -->
-    <div class="floating-emoji">🎈</div>
-    <div class="floating-emoji">🎂</div>
-    <div class="floating-emoji">🎉</div>
-    <div class="floating-emoji">🎁</div>
-    <div class="floating-emoji">✨</div>
-    <div class="floating-emoji">🎀</div>
-
     <div class="main-container">
 
-        <!-- Header -->
+        <div class="floating decoration-one">🎈</div>
+        <div class="floating decoration-two">🎁</div>
+        <div class="floating decoration-three">✨</div>
+
         <header class="header">
 
-            <div class="logo">
-                🎂 Birthday Buddy
-            </div>
+            <div class="logo">🎂</div>
 
-            <p class="birthday-decoration">
-                Your little assistant for remembering special days! 💗
+            <h1>Let's Talk Birthdays! 💗</h1>
+
+            <p>
+                Ask me about birthdays, upcoming celebrations
+                and special people.
             </p>
 
             <div class="status">
-                <span class="status-dot"></span>
-                Your Birthday Assistant is Online
+                <span class="online-dot"></span>
+                Birthday AI Assistant Online
             </div>
 
         </header>
 
 
-        <!-- Chat Card -->
-        <div class="chat-card">
+        <!-- CHAT WINDOW -->
+
+        <section class="chat-card">
 
             <div class="chat-heading">
 
-                <div>
-                    <h2>Let's Chat! 💬</h2>
-                    <p>Ask me about upcoming birthdays.</p>
-                </div>
+                <h2>💌 Birthday Conversation</h2>
 
-                <div class="chat-icon">
-                    🎀
-                </div>
+                <span>Voice + Text Assistant</span>
 
             </div>
 
-
-            <!-- Chat Messages -->
-            <div id="chat-box">
+            <div id="chat-box" class="chat-box">
 
                 <div class="message bot-message">
 
@@ -68,16 +67,14 @@
 
                     <div class="message-content">
 
-                        <p>
-                            Hey there! 💕 Welcome to Birthday Buddy!
-                        </p>
+                        Hello! Welcome to your Birthday Assistant! 💗
 
-                        <p>
-                            I can help you remember birthdays,
-                            find upcoming celebrations and more! 🎉
-                        </p>
+                        <br><br>
 
-                        <span class="message-time">Just now</span>
+                        You can type or speak your questions.
+                        I'll help you find birthday information.
+
+                        <div class="timestamp">Just now</div>
 
                     </div>
 
@@ -85,74 +82,99 @@
 
             </div>
 
-
-            <!-- Quick Questions -->
-            <div class="quick-questions">
-
-                <p>✨ Try asking me:</p>
-
-                <button onclick="sendQuickMessage('What are the upcoming birthdays?')">
-                    🎂 Upcoming birthdays
-                </button>
-
-                <button onclick="sendQuickMessage('Is there any birthday tomorrow?')">
-                    📅 Birthday tomorrow
-                </button>
-
-                <button onclick="sendQuickMessage('How many birthdays are there next month?')">
-                    🎉 Next month count
-                </button>
-
-                <button onclick="sendQuickMessage('Any nephew birthdays in September?')">
-                    💗 Nephew birthdays
-                </button>
-
-            </div>
+        </section>
 
 
-            <!-- Input Area -->
-            <div class="input-area">
+        <!-- QUICK QUESTIONS -->
+
+        <section class="quick-section">
+
+            <span class="quick-title">Try asking:</span>
+
+            <button class="quick-btn"
+                    data-question="What are the upcoming birthdays?">
+
+                🎂 Upcoming birthdays
+
+            </button>
+
+            <button class="quick-btn"
+                    data-question="Any birthdays tomorrow?">
+
+                🗓️ Tomorrow's birthdays
+
+            </button>
+
+            <button class="quick-btn"
+                    data-question="How many birthdays are there?">
+
+                🎉 Count birthdays
+
+            </button>
+
+            <button class="quick-btn"
+                    data-question="When is Rahul Patil's birthday?">
+
+                💗 Person's birthday
+
+            </button>
+
+        </section>
+
+
+        <!-- INPUT AREA -->
+
+        <section class="input-section">
+
+            <input
+                type="text"
+                id="user-input"
+                placeholder="Type your birthday question..."
+                autocomplete="off"
+            >
+
+            <button id="send-btn">
+                Send 💌
+            </button>
+
+            <button id="mic-btn">
+                🎤 Speak
+            </button>
+
+        </section>
+
+
+        <!-- VOICE SETTINGS -->
+
+        <section class="voice-settings">
+
+            <label>
 
                 <input
-                    type="text"
-                    id="user-input"
-                    placeholder="Type your birthday question here... 💬"
-                    autocomplete="off"
+                    type="checkbox"
+                    id="speakBack"
                 >
 
-                <button id="send-btn" onclick="sendMessage()">
-                    Send 💌
-                </button>
+                🔊 Read responses aloud
 
-            </div>
+            </label>
+
+            <p id="voice-status">
+                Voice assistant ready.
+            </p>
+
+        </section>
 
 
-            <!-- Reset Conversation -->
-            <div class="reset-area">
+        <!-- RESET -->
 
-                <button id="reset-btn" onclick="resetConversation()">
-                    🔄 Reset Conversation
-                </button>
+        <div class="reset-area">
 
-                <p>
-                    Start a fresh conversation whenever you want! 💕
-                </p>
-
-            </div>
+            <button id="reset-btn">
+                🔄 Reset Conversation
+            </button>
 
         </div>
-
-
-        <!-- Footer -->
-        <footer>
-
-            Made with 💗 for all your special moments!
-
-            <br>
-
-            <span>Never miss a birthday again! 🎂</span>
-
-        </footer>
 
     </div>
 
